@@ -1,0 +1,6 @@
+# Never commit signing material or the app project
+*.jks
+*.keystore
+*.p12
+*.zip
+*.apk
