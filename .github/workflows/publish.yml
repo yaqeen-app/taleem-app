@@ -1,0 +1,124 @@
+name: Publish APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version name exactly as in the APK (for example 1.1)'
+        required: true
+      version_code:
+        description: 'versionCode from the APK manifest (integer)'
+        required: true
+      cert_sha256:
+        description: 'Signing certificate SHA-256, lowercase hex (apksigner verify --print-certs)'
+        required: true
+      changelog:
+        description: 'What is new, in Arabic, one point per line'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Download the APK from the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" != "true" ]; then
+            echo "::error::No draft release $tag. Create the draft release and attach the APK first."
+            exit 1
+          fi
+          mkdir -p dist
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir dist --clobber
+          ls -l dist
+
+      - name: Check the APK and compute its facts
+        id: facts
+        env:
+          CERT_INPUT: ${{ inputs.cert_sha256 }}
+        run: |
+          set -euo pipefail
+          apk=$(ls dist/*.apk)
+          echo "asset=$(basename "$apk")" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat -c%s "$apk")" >> "$GITHUB_OUTPUT"
+          if unzip -p "$apk" 'META-INF/*.RSA' > /tmp/sig.p7 2>/dev/null; then
+            openssl pkcs7 -inform DER -in /tmp/sig.p7 -print_certs -out /tmp/cert.pem
+            got=$(openssl x509 -in /tmp/cert.pem -outform DER | sha256sum | cut -d' ' -f1)
+          else
+            got=""
+          fi
+          want=$(printf '%s' "$CERT_INPUT" | tr 'A-F' 'a-f' | tr -d ' :')
+          if [ -n "$got" ] && [ "$got" != "$want" ]; then
+            echo "::error::Signing certificate mismatch: the APK carries $got, the input says $want. Nothing was published."
+            exit 1
+          fi
+          echo "cert=$want" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat -c%s "$apk") bytes, sha256 $(sha256sum "$apk" | cut -d' ' -f1), cert ${got:-not readable from a v1 signature}"
+
+      - name: Record the release facts
+        env:
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          CHANGELOG: ${{ inputs.changelog }}
+          ASSET: ${{ steps.facts.outputs.asset }}
+          SHA: ${{ steps.facts.outputs.sha }}
+          SIZE: ${{ steps.facts.outputs.size }}
+          CERT: ${{ steps.facts.outputs.cert }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+          facts = {
+              "version": os.environ["VERSION"],
+              "version_code": os.environ["VERSION_CODE"],
+              "asset": os.environ["ASSET"],
+              "size_bytes": int(os.environ["SIZE"]),
+              "sha256": os.environ["SHA"],
+              "cert_sha256": os.environ["CERT"],
+              "published_at": datetime.date.today().isoformat(),
+              "changelog": [l.strip() for l in os.environ["CHANGELOG"].splitlines() if l.strip()],
+          }
+          pathlib.Path("release.json").write_text(
+              json.dumps(facts, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(facts, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          set -euo pipefail
+          printf 'versionCode %s\n\n%s\n' "$VERSION_CODE" "$CHANGELOG" > /tmp/notes.txt
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest \
+            --title "تعلّم $VERSION" --notes-file /tmp/notes.txt
+
+      - name: Build the download page
+        run: python3 scripts/build_page.py
+
+      - name: Commit the page
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html release.json
+          if git diff --cached --quiet; then
+            echo "page already current"
+            exit 0
+          fi
+          git commit -m "تعلّم $VERSION: تحديث صفحة التحميل"
+          git push
