@@ -1,2 +1,39 @@
-# taleem-app
-Taleem (تعلم) - kids learning app: download page and releases
+# تعلّم — صفحة التحميل
+
+صفحة تحميل تطبيق «تعلّم» (تعليمي للأطفال ٣–١٠ سنوات، الحزمة `com.taleem.kids`).
+الصفحة المنشورة: https://yaqeen-app.github.io/taleem-app/
+
+المستودع ده فيه **صفحة التحميل وطريقة النشر بس**. مش فيه كود التطبيق ولا أي مفتاح توقيع.
+
+## ممنوع يدخل المستودع
+- ملف الـ keystore أو أي ملف توقيع (`*.jks`, `*.keystore`, `*.p12`).
+- ملفات المشروع المضغوطة (`*.zip`).
+- أي نسخة من كود التطبيق.
+
+## نشر إصدار جديد
+
+1. اعمل **draft release** جديد في المستودع:
+   - Tag: `v<الإصدار>` (مثال `v1.1`)، جديدة على `main`.
+   - العنوان: `تعلّم <الإصدار>`.
+   - ارفع ملف الـ APK كـ asset باسم `taleem-<الإصدار>.apk` (مثال `taleem-1.1.apk`).
+   - **Save draft** — مش Publish.
+2. من تبويب **Actions** شغّل وركفلو **Publish APK** (Run workflow) واملا:
+   - `version`: رقم الإصدار زي ما هو في الـ APK (مثال `1.1`).
+   - `version_code`: الـ versionCode من المانيفست.
+   - `cert_sha256`: بصمة شهادة التوقيع (من `apksigner verify --print-certs`).
+   - `changelog`: الجديد في الإصدار، بالعربي، نقطة في كل سطر.
+3. الوركفلو بيعمل الباقي:
+   - بينزّل الـ APK من الـ draft، ويحسب الحجم و SHA-256، ويتأكد إن شهادة التوقيع مطابقة للمدخلة (ولو مش مطابقة بيوقف من غير ما ينشر حاجة).
+   - بينشر الـ draft release كـ latest.
+   - بيكتب `release.json`، ويعيد بناء `index.html` بالأرقام الحقيقية، ويعمل commit.
+
+## ملفات الصفحة
+- `index.html` — الصفحة المنشورة (مولّدة، متعدّلش فيها بإيدك).
+- `scripts/build_page.py` — بيبني `index.html` من `release.json`، ولو `release.json` مش موجود بيرسم حالة «الإصدار الأول لسه بيتجهّز» من غير أي أرقام مخترعة.
+- `release.json` — حقائق آخر إصدار منشور (يكتبه الوركفلو).
+- `.github/workflows/publish.yml` — وركفلو النشر.
+
+## تشغيل محلي
+```
+python3 scripts/build_page.py
+```
